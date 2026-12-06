@@ -15,7 +15,7 @@ from engine.whale import DepthTracker
 from overlay import chart
 
 STATE = {"ctx": None, "key": None, "tracker": DepthTracker(), "lock": threading.Lock(),
-         "live": None, "live_ts": 0.0}
+         "live": None, "live_ts": 0.0, "fail": None, "fail_ts": 0.0}
 
 BG, PANEL, TXT, MUTED = "#0d1117", "#161b22", "#e6edf3", "#8b949e"
 GREEN, RED, AMBER = "#26a69a", "#ef5350", "#ffd54f"
@@ -50,6 +50,11 @@ def _auth():
     return Response("Login required", 401, {"WWW-Authenticate": 'Basic realm="BTC Institutional"'})
 
 
+@server.route("/diag")
+def _diag():
+    return Response(feed.diagnose(), mimetype="text/plain")
+
+
 @server.route("/healthz")
 def _healthz():
     return "ok"
@@ -62,8 +67,9 @@ app.layout = html.Div(
         html.Div(id="header", style={"display": "flex", "gap": "24px", "flexWrap": "wrap", "alignItems": "baseline",
                                      "marginBottom": "8px"}),
         html.Div(style={"display": "flex", "gap": "12px", "flexWrap": "wrap"}, children=[
-            html.Div(id="signal", style={"flex": "1 1 380px", "backgroundColor": PANEL, "borderRadius": "8px",
-                                         "padding": "14px", "minWidth": "300px"}),
+            html.Div(id="signal", children="Loading live data from Binance...",
+                     style={"flex": "1 1 380px", "backgroundColor": PANEL, "borderRadius": "8px",
+                            "padding": "14px", "minWidth": "300px", "color": MUTED}),
             html.Div(id="flowbox", style={"flex": "1 1 300px", "backgroundColor": PANEL, "borderRadius": "8px",
                                           "padding": "14px", "minWidth": "280px"}),
             html.Div(id="log", style={"flex": "1 1 380px", "backgroundColor": PANEL, "borderRadius": "8px",
@@ -165,7 +171,14 @@ def get_live():
     now = time.time()
     if STATE["live"] is not None and now - STATE["live_ts"] < config.SNAPSHOT_TTL:
         return STATE["live"]
-    snap = feed.snapshot()
+    if STATE["fail"] and now - STATE["fail_ts"] < 4.0:
+        raise RuntimeError(STATE["fail"])
+    try:
+        snap = feed.snapshot()
+    except Exception as e:
+        STATE["fail"], STATE["fail_ts"] = str(e), time.time()
+        raise
+    STATE["fail"] = None
     raw = snap["klines"]
     key = int(raw["open_time"].iloc[-2])
     if STATE["key"] != key or STATE["ctx"] is None or STATE["ctx"]["n"] != len(raw) - 1:
@@ -198,8 +211,10 @@ def refresh(_n, layers):
                       html.Span(" | ".join(snap["errors"]), style={"color": RED})]
             return fig, render_signal(view), render_flow(ctx, lf, dstate), render_log(ctx, raw, dstate), header
         except Exception as e:
-            err = [html.Span(f"Error: {e}", style={"color": RED})]
-            return no_update, no_update, no_update, no_update, err
+            msg = f"Error: {e}"
+            box = [html.Div(msg, style={"color": RED, "fontWeight": "700"}),
+                   html.Div("Open /diag on this site to test the Binance connection.", style={"color": MUTED})]
+            return no_update, box, no_update, no_update, [html.Span(msg, style={"color": RED})]
 
 
 if __name__ == "__main__":

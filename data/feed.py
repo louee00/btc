@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import pandas as pd
 import requests
@@ -11,17 +13,32 @@ _active = None
 def _get(path, params=None):
     global _active
     order = ([_active] if _active else []) + [e for e in config.ENDPOINTS if e != _active]
-    err = None
+    errs = []
+    t0 = time.time()
     for base in order:
+        if time.time() - t0 > config.TOTAL_DEADLINE:
+            break
         try:
             r = _session.get(base + path, params=params, timeout=config.HTTP_TIMEOUT)
             if r.status_code == 200:
                 _active = base
                 return r.json()
-            err = f"{base}{path} -> HTTP {r.status_code}"
+            errs.append(f"{base.replace('https://', '')} HTTP {r.status_code}")
         except requests.RequestException as e:
-            err = f"{base}{path} -> {e}"
-    raise RuntimeError(f"All endpoints failed: {err}")
+            errs.append(f"{base.replace('https://', '')} {type(e).__name__}")
+    raise RuntimeError("Cannot reach Binance (" + "; ".join(errs) + ")")
+
+
+def diagnose():
+    lines = []
+    for base in config.ENDPOINTS:
+        t0 = time.time()
+        try:
+            r = _session.get(base + "/api/v3/ping", timeout=config.HTTP_TIMEOUT)
+            lines.append(f"{base}: HTTP {r.status_code} in {time.time() - t0:.1f}s")
+        except Exception as e:
+            lines.append(f"{base}: FAILED {type(e).__name__} after {time.time() - t0:.1f}s")
+    return "\n".join(lines)
 
 
 def get_klines(limit=config.CANDLE_LIMIT):

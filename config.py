@@ -9,7 +9,8 @@ ENDPOINTS = [
     "https://api.binance.com",
     "https://data-api.binance.vision",
 ]
-HTTP_TIMEOUT = 10
+HTTP_TIMEOUT = 5
+TOTAL_DEADLINE = 14
 
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8050"))
